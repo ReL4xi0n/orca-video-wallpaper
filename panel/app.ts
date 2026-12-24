@@ -57,6 +57,12 @@ function syncSlider(input: HTMLInputElement): void {
   input.style.setProperty('--min', input.min || '0')
   input.style.setProperty('--max', input.max || '100')
   const out = $(`o-${input.id.slice(2)}`)
+  if (input.id === 's-blur') {
+    // A blur level, not a percentage of opacity.
+    out.textContent = input.value === '0' ? 'Kapalı' : input.value
+    input.setAttribute('aria-valuetext', input.value === '0' ? 'kapalı' : `seviye ${input.value}`)
+    return
+  }
   out.textContent = `%${input.value}`
   input.setAttribute('aria-valuetext', `yüzde ${input.value}`)
 }
@@ -71,6 +77,41 @@ function bindSlider(id: string, send: (v: number) => Promise<unknown>): void {
 
 bindSlider('s-panels', (v) => plugin.request('opacity.set', { panels: v }))
 bindSlider('s-center', (v) => plugin.request('opacity.set', { center: v }))
+
+// Blur is baked into the video, which takes a few seconds, so it is sent once the slider rests. While
+// one level is being made only the newest wish is kept.
+const blurInput = $<HTMLInputElement>('s-blur')
+let blurTimer: ReturnType<typeof setTimeout> | undefined
+let blurWish: number | null = null
+let blurBusy = false
+
+blurInput.addEventListener('input', () => { syncSlider(blurInput); clearTimeout(blurTimer) })
+blurInput.addEventListener('change', () => {
+  clearTimeout(blurTimer)
+  blurTimer = setTimeout(() => { blurWish = Number(blurInput.value); void sendBlur() }, 400)
+})
+
+async function sendBlur(): Promise<void> {
+  if (blurBusy) return
+  blurBusy = true
+  $('blur-hint').textContent = 'Uygulanıyor, birkaç saniye sürer…'
+  try {
+    while (blurWish !== null) {
+      const blur = blurWish
+      blurWish = null
+      state = await plugin.request('blur.set', { blur }, { timeoutMs: 180000 })
+    }
+  } catch (e) {
+    blurWish = null
+    showError(e)
+    if (state) { blurInput.value = String(state.blur); syncSlider(blurInput) }
+  } finally {
+    blurBusy = false
+    $('blur-hint').textContent = BLUR_HINT
+    if (state) adopt(state)
+  }
+}
+const BLUR_HINT = $('blur-hint').textContent ?? ''
 
 function setSlider(id: string, value: number): void {
   const input = $<HTMLInputElement>(id)
@@ -320,6 +361,7 @@ function adopt(s: WallpaperState): void {
   state = s
   setSlider('s-panels', s.panels)
   setSlider('s-center', s.center)
+  if (!blurBusy) setSlider('s-blur', s.blur)
   render(s)
   // A finished job stays in the worker's state; only a running one is worth showing again.
   if (isRunning(s.job)) renderJob(s.job)

@@ -207,6 +207,36 @@ export async function convert(
   return Math.round(len * 10) / 10
 }
 
+/**
+ * Writes a blurred copy of a library video and its poster. Blurring once here instead of with a
+ * CSS filter in Orca matters: the filter is recomputed for every frame at window resolution, which
+ * on a 4K window took about half of an integrated GPU. A blurred picture has no fine detail, so a
+ * small copy looks the same once Orca scales it up, and 20 fps is enough (3 refreshes per frame at 60 Hz).
+ * `level` is 1-100; 100 is a 24 px blur on a 1920 px wide picture.
+ */
+export async function bakeBlur(video: string, poster: string, level: number, outVideo: string, outPoster: string): Promise<void> {
+  const ffmpeg = findTool('ffmpeg')
+  if (!ffmpeg) throw new Error('Bulanıklık için ffmpeg gerekli')
+  const sigma = level * 0.24
+  // Weak blur keeps more detail, so it needs more pixels. 640x360 is the smallest Orca accepts.
+  const [w, h] = sigma >= 4 ? [640, 360] : sigma >= 2 ? [960, 540] : [1280, 720]
+  const vf =
+    `scale=${w}:${h}:force_original_aspect_ratio=increase:force_divisible_by=2:flags=area,` +
+    `gblur=sigma=${((sigma * w) / 1920).toFixed(3)}`
+  // Same 8 MB budget as convert().
+  const kbps = Math.min(6000, Math.floor((7.2 * 8 * 1024) / (await probeDuration(video))))
+  const [v, p] = await Promise.all([
+    run(ffmpeg, [
+      '-y', '-v', 'error', '-i', video, '-an', '-vf', `${vf},fps=20,format=yuv420p`,
+      '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '16', '-maxrate', `${kbps}k`, '-bufsize', `${kbps * 2}k`,
+      '-movflags', '+faststart', outVideo
+    ]),
+    run(ffmpeg, ['-y', '-v', 'error', '-i', poster, '-vf', vf, '-frames:v', '1', '-q:v', '2', outPoster])
+  ])
+  const failed = v.code !== 0 ? v : p.code !== 0 ? p : null
+  if (failed) throw new Error(`Bulanıklık uygulanamadı: ${lastLine(failed.stderr)}`)
+}
+
 /** A small JPEG of the poster for the panel's video cards (sent to the panel as a data URL). */
 export async function makeThumb(poster: string, outThumb: string): Promise<void> {
   const ffmpeg = findTool('ffmpeg')

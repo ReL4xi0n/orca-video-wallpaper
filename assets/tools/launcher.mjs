@@ -103,7 +103,7 @@ fromBrowser.on('data', chunk => {
 
 await send('Target.setDiscoverTargets', { discover: true });
 
-// Only config.json is watched; it contributes two numbers clamped to 0-100.
+// Only config.json is watched; it contributes two numbers, each clamped to 0-100.
 let timer = null;
 try {
   watch(dirname(configPath), (_e, name) => {

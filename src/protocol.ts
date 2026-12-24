@@ -19,6 +19,8 @@ declare module 'orca' {
     panels: number
     /** Center chat area opacity %, 0-100 (lower = more video). */
     center: number
+    /** Background blur level, 0-100 (0 = off); baked into the video, at most 24 px. */
+    blur: number
     tools: { ffmpeg: boolean; ytdlp: boolean; node: boolean }
     /** Orca was opened through the transparency launcher (panel opacity works). */
     launcherActive: boolean
@@ -48,6 +50,8 @@ declare module 'orca' {
     /** The card image as a data URL, or null when there is none. */
     'video.thumb': { input: { id: string }; output: { src: string | null } }
     'opacity.set': { input: { panels?: number; center?: number }; output: { ok: true } }
+    /** Makes the blurred copy of the active video (a few seconds) and shows it. */
+    'blur.set': { input: { blur: number }; output: WallpaperState }
     /** Installs missing ffmpeg / yt-dlp / Node.js with winget. */
     'tools.install': { output: { ffmpeg: boolean; ytdlp: boolean; node: boolean } }
     /** Points the Orca shortcuts at the transparency launcher. */

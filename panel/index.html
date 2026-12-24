@@ -21,7 +21,7 @@
     <div id="notices" class="notices" aria-live="polite"></div>
 
     <section class="panel-card" aria-labelledby="opacity-title">
-      <h2 id="opacity-title">Saydamlık</h2>
+      <h2 id="opacity-title">Görünüm</h2>
       <div class="field">
         <div class="field-row"><label for="s-panels">Kenar paneller</label><output for="s-panels" id="o-panels"></output></div>
         <input type="range" id="s-panels" min="0" max="100" step="1">
@@ -31,6 +31,11 @@
         <div class="field-row"><label for="s-center">Orta alan</label><output for="s-center" id="o-center"></output></div>
         <input type="range" id="s-center" min="0" max="100" step="1">
         <p class="hint">Düşük değer videoyu daha çok gösterir.</p>
+      </div>
+      <div class="field">
+        <div class="field-row"><label for="s-blur">Bulanıklık</label><output for="s-blur" id="o-blur"></output></div>
+        <input type="range" id="s-blur" min="0" max="100" step="1">
+        <p class="hint" id="blur-hint" role="status">Arka planı bulanıklaştırır; 0 kapalı.</p>
       </div>
     </section>
 

@@ -5,10 +5,10 @@
 // launcher (~/orca-video-theme/tools/launcher.mjs) applies to the side panels live.
 import type { OrcaWorkerApi } from 'orca/worker'
 import type { JobState, VideoItem, WallpaperState } from 'orca'
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { convert, download, findTool, makeThumb, run } from './media'
+import { bakeBlur, convert, download, findTool, makeThumb, run } from './media'
 import { ORCA_DIR } from './paths'
 import { ensureSetup, shortcuts, type ShortcutStatus } from './setup'
 
@@ -65,7 +65,7 @@ async function shortcutStatus(): Promise<ShortcutStatus> {
 let job: JobState | null = null
 
 async function currentState(): Promise<WallpaperState> {
-  const st = readJson(STATE, { activeId: null as string | null, videoStrength: 90 })
+  const st = readShown()
   const cfg = readJson(CONFIG, { panels: 85, center: 65 })
   const sc = await shortcutStatus()
   return {
@@ -73,6 +73,7 @@ async function currentState(): Promise<WallpaperState> {
     activeId: st.activeId,
     panels: clamp(cfg.panels, 0, 100, 85),
     center: clamp(cfg.center, 0, 100, 65),
+    blur: clamp(st.blur, 0, 100, 0),
     tools: { ffmpeg: findTool('ffmpeg') !== null, ytdlp: findTool('yt-dlp') !== null, node: findTool('node') !== null },
     launcherActive: sc.launcherActive,
     shortcuts: { found: sc.found, redirected: sc.redirected },
@@ -80,58 +81,89 @@ async function currentState(): Promise<WallpaperState> {
   }
 }
 
+/** What is shown behind Orca. videoStrength is the video's opacity over the theme colour (no control
+ *  for it any more; the saved value is kept). blur is 0-100 and is baked into the video. */
+interface Shown { activeId: string | null; videoStrength: number; blur: number }
+const readShown = (): Shown => readJson(STATE, { activeId: null, videoStrength: 90, blur: 0 })
+
 /**
- * Edits the generated theme and reinstalls it (Orca applies it live). `change` returns false when
- * there is nothing to change, which skips the reinstall. Installs run one at a time.
+ * Changes what is shown and saves it. Changes run one at a time and each reads the saved state when
+ * its turn comes, so picking a video while a blur is still being made keeps both choices.
  */
-let installChain: Promise<unknown> = Promise.resolve()
-function updateTheme(change: (theme: Record<string, unknown>) => boolean): Promise<void> {
-  const next = installChain.then(async () => {
-    const themeFile = join(THEME, 'themes', 'dark.json')
-    const theme = JSON.parse(readFileSync(themeFile, 'utf8'))
-    if (!change(theme)) return
-    writeJson(themeFile, theme)
-
-    // A new version tells Orca the files changed.
-    const manifestFile = join(THEME, 'orca-plugin.json')
-    const manifest = JSON.parse(readFileSync(manifestFile, 'utf8'))
-    const parts = String(manifest.version ?? '0.1.0').split('.').map((n: string) => Number.parseInt(n, 10) || 0)
-    parts[2] = (parts[2] ?? 0) + 1
-    manifest.version = parts.slice(0, 3).join('.')
-    writeJson(manifestFile, manifest)
-
-    const r = await run(ORCA_CLI, ['plugin', 'install', THEME, '--json'])
-    if (r.code !== 0) {
-      let msg = r.stderr || r.stdout
-      try { msg = JSON.parse(r.stdout).error?.message ?? msg } catch {}
-      throw new Error(`Tema kurulamadı: ${String(msg).split('\n')[0]}`)
-    }
+let applyChain: Promise<unknown> = Promise.resolve()
+function applyShown(patch: Partial<Shown>): Promise<void> {
+  const next = applyChain.then(async () => {
+    const shown = { ...readShown(), ...patch }
+    await installTheme(shown)
+    writeJson(STATE, shown)
   })
-  installChain = next.catch(() => undefined)
+  applyChain = next.catch(() => undefined)
   return next
 }
 
-/** Shows library video `id` behind Orca. `strength` is its opacity over the theme colour (there
- *  is no control for it any more; the saved value, default 90, is kept). */
-function applyTheme(id: string, strength: number): Promise<void> {
-  return updateTheme((theme) => {
-    const src = join(LIBRARY, id)
-    if (!existsSync(join(src, 'video.mp4'))) throw new Error('Video kütüphanede bulunamadı')
+/** Writes the generated theme for `shown` and reinstalls it (Orca applies it live). */
+async function installTheme(shown: Shown): Promise<void> {
+  const themeFile = join(THEME, 'themes', 'dark.json')
+  const theme = JSON.parse(readFileSync(themeFile, 'utf8'))
+  if (shown.activeId === null) {
+    if (!('background' in theme)) return
+    delete theme.background // "Boş": Orca shows its plain colours
+  } else {
+    const src = await backgroundFiles(shown.activeId, clamp(shown.blur, 0, 100, 0))
     mkdirSync(join(THEME, 'media'), { recursive: true })
-    copyFileSync(join(src, 'video.mp4'), join(THEME, 'media', 'bg.mp4'))
-    copyFileSync(join(src, 'poster.jpg'), join(THEME, 'media', 'bg.jpg'))
-    theme.background = { path: 'media/bg.jpg', videoPath: 'media/bg.mp4', opacity: strength / 100, size: 'cover', position: 'center' }
-    return true
-  })
+    copyFileSync(src.video, join(THEME, 'media', 'bg.mp4'))
+    copyFileSync(src.poster, join(THEME, 'media', 'bg.jpg'))
+    theme.background = {
+      path: 'media/bg.jpg', videoPath: 'media/bg.mp4',
+      opacity: clamp(shown.videoStrength, 10, 100, 90) / 100, size: 'cover', position: 'center'
+    }
+  }
+  writeJson(themeFile, theme)
+
+  // A new version tells Orca the files changed.
+  const manifestFile = join(THEME, 'orca-plugin.json')
+  const manifest = JSON.parse(readFileSync(manifestFile, 'utf8'))
+  const parts = String(manifest.version ?? '0.1.0').split('.').map((n: string) => Number.parseInt(n, 10) || 0)
+  parts[2] = (parts[2] ?? 0) + 1
+  manifest.version = parts.slice(0, 3).join('.')
+  writeJson(manifestFile, manifest)
+
+  const r = await run(ORCA_CLI, ['plugin', 'install', THEME, '--json'])
+  if (r.code !== 0) {
+    let msg = r.stderr || r.stdout
+    try { msg = JSON.parse(r.stdout).error?.message ?? msg } catch {}
+    throw new Error(`Tema kurulamadı: ${String(msg).split('\n')[0]}`)
+  }
 }
 
-/** "Boş": the theme without a background, so Orca shows its plain colours. */
-function clearTheme(): Promise<void> {
-  return updateTheme((theme) => {
-    if (!('background' in theme)) return false
-    delete theme.background
-    return true
-  })
+/** The library files to show; for a blurred background a copy made once and kept until the level changes. */
+async function backgroundFiles(id: string, blur: number): Promise<{ video: string; poster: string }> {
+  const dir = join(LIBRARY, id)
+  const video = join(dir, 'video.mp4')
+  const poster = join(dir, 'poster.jpg')
+  if (!existsSync(video)) throw new Error('Video kütüphanede bulunamadı')
+  if (blur === 0) return { video, poster }
+
+  const baked = { video: join(dir, `blur-${blur}.mp4`), poster: join(dir, `blur-${blur}.jpg`) }
+  if (existsSync(baked.video) && existsSync(baked.poster)) return baked
+  const part = { video: join(dir, 'part.mp4'), poster: join(dir, 'part.jpg') }
+  await bakeBlur(video, poster, blur, part.video, part.poster)
+  for (const name of safeReaddir(dir)) if (/^blur-\d+\.(mp4|jpg)$/.test(name)) rmSync(join(dir, name), { force: true })
+  renameSync(part.video, baked.video)
+  renameSync(part.poster, baked.poster)
+  return baked
+}
+
+/** 0.4.0 kept the blur level in config.json, where the launcher turned it into a costly live filter. */
+async function migrateBlur(): Promise<boolean> {
+  const cfg = readJson<{ blur?: unknown }>(CONFIG, {})
+  if (cfg.blur === undefined) return false
+  const blur = clamp(cfg.blur, 0, 100, 0)
+  if (blur > 0) await applyShown({ blur })
+  // Read again: the sliders may have changed the other values meanwhile.
+  const { blur: _moved, ...rest } = readJson<{ blur?: unknown }>(CONFIG, {})
+  writeJson(CONFIG, rest)
+  return true
 }
 
 function makeId(title: string): string {
@@ -144,6 +176,8 @@ export default function activate(orca: OrcaWorkerApi): void {
   const progress = (next: JobState) => { job = next; orca.panels.post('job.progress', next) }
 
   try { ensureSetup(HOME) } catch (e) { orca.log(`setup failed: ${e instanceof Error ? e.stack : e}`) }
+
+  void migrateBlur().then((moved) => (moved ? publishState() : undefined)).catch((e) => orca.log(`blur migration failed: ${e}`))
 
   const changeShortcuts = async (mode: 'repair' | 'restore') => {
     shortcutCache = { at: Date.now(), value: await shortcuts(mode, LAUNCHER_VBS) }
@@ -207,9 +241,7 @@ export default function activate(orca: OrcaWorkerApi): void {
         await makeThumb(join(dir, 'poster.jpg'), join(dir, 'thumb.jpg')).catch((e) => orca.log(`thumb failed: ${e}`))
 
         progress({ id: jobId, stage: 'install', percent: null, message: 'Arka plana uygulanıyor…' })
-        const st = readJson(STATE, { activeId: null as string | null, videoStrength: 90 })
-        await applyTheme(id, clamp(st.videoStrength, 10, 100, 90))
-        writeJson(STATE, { ...st, activeId: id })
+        await applyShown({ activeId: id })
         progress({ id: jobId, stage: 'done', percent: 100, message: `"${title}" eklendi ve uygulandı` })
       } catch (e) {
         progress({ id: jobId, stage: 'error', percent: null, message: e instanceof Error ? e.message : String(e) })
@@ -224,18 +256,22 @@ export default function activate(orca: OrcaWorkerApi): void {
   })
 
   orca.panels.handle('video.apply', async ({ id }) => {
-    const st = readJson(STATE, { activeId: null as string | null, videoStrength: 90 })
-    await applyTheme(id, clamp(st.videoStrength, 10, 100, 90))
-    writeJson(STATE, { ...st, activeId: id })
+    await applyShown({ activeId: id })
     const state = await currentState()
     orca.panels.post('state.changed', state)
     return state
   })
 
   orca.panels.handle('video.clear', async () => {
-    await clearTheme()
-    const st = readJson(STATE, { activeId: null as string | null, videoStrength: 90 })
-    writeJson(STATE, { ...st, activeId: null })
+    await applyShown({ activeId: null })
+    const state = await currentState()
+    orca.panels.post('state.changed', state)
+    return state
+  })
+
+  orca.panels.handle('blur.set', async ({ blur }) => {
+    const level = clamp(blur, 0, 100, 0)
+    if (level !== readShown().blur) await applyShown({ blur: level })
     const state = await currentState()
     orca.panels.post('state.changed', state)
     return state
@@ -257,8 +293,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   })
 
   orca.panels.handle('video.remove', async ({ id }) => {
-    const st = readJson(STATE, { activeId: null as string | null, videoStrength: 90 })
-    if (st.activeId === id) throw Object.assign(new Error('Kullanımdaki video silinemez; önce başka bir video seçin'), { code: 'conflict' })
+    if (readShown().activeId === id) throw Object.assign(new Error('Kullanımdaki video silinemez; önce başka bir video seçin'), { code: 'conflict' })
     if (!/^[a-z0-9-]+$/.test(id)) throw Object.assign(new Error('Geçersiz video'), { code: 'invalid_params' })
     rmSync(join(LIBRARY, id), { recursive: true, force: true })
     const state = await currentState()
@@ -269,6 +304,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   orca.panels.handle('opacity.set', ({ panels, center }) => {
     const cfg = readJson(CONFIG, { panels: 85, center: 65 })
     writeJson(CONFIG, {
+      ...cfg,
       panels: panels === undefined ? cfg.panels : clamp(panels, 0, 100, 85),
       center: center === undefined ? cfg.center : clamp(center, 0, 100, 65)
     })

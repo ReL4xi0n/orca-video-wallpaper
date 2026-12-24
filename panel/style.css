@@ -1,7 +1,8 @@
 /* Video Wallpaper panel. Colours and fonts come from Orca's --orca-* variables, so the panel
-   follows the active theme; surfaces are translucent so the video background shows through. */
+   follows the active theme; surfaces are translucent so the video background shows through.
+   No color-scheme here: Orca's frame shell sets it to match Orca's, and a frame whose scheme
+   differs from its host gets an opaque backdrop from Chromium, hiding the video. */
 :root {
-  color-scheme: dark light;
   --surface: color-mix(in srgb, var(--orca-card, #171717) 82%, transparent);
   --surface-strong: color-mix(in srgb, var(--orca-popover, #171717) 96%, transparent);
   --line: var(--orca-border, #ffffff1f);

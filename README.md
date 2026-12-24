@@ -2,11 +2,11 @@
 
 [Orca](https://github.com/stablyai/orca)'nın arka planında döngüde oynayan bir video gösterir. Kenar
 paneller (çalışma alanı listesi, dosya paneli, sekme/başlık çubuğu) ve orta sohbet alanı ayrı ayrı
-saydamlaştırılabilir. Videolar bilgisayardan dosya olarak ya da URL ile (YouTube dahil) eklenir ve bir
+saydamlaştırılabilir, arka plan istenen seviyede bulanıklaştırılabilir. Videolar bilgisayardan dosya olarak ya da URL ile (YouTube dahil) eklenir ve bir
 kütüphaneden tek dokunuşla değiştirilir.
 
 *English: an Orca plugin that plays a looping video behind Orca, with separate transparency for the side
-panels and the center chat area, and a library of videos added from a file or a URL (YouTube included).
+panels and the center chat area, adjustable background blur, and a library of videos added from a file or a URL (YouTube included).
 Windows only. The panel is in Turkish.*
 
 ## Gereksinimler
@@ -42,7 +42,8 @@ Sonra paneli açın: sağ kenar çubuğunda **Video Wallpaper**.
    Orca normal görünür.
 4. Orca ayarlarında tema olarak **Video Background**'u seçin ve **arka plan opaklığını** 1'in altına
    çekin. Orta alan videoyu ancak o zaman gösterir.
-5. Orca'yı kapatıp kısayoldan yeniden açın. Kenar panel saydamlığı bu açılıştan itibaren çalışır.
+5. Orca'yı tamamen kapatıp kısayoldan yeniden açın. Saydamlık bu açılıştan itibaren çalışır. Eklenti
+   güncellemelerindeki saydamlık düzeltmeleri de ancak böyle bir yeniden açılışla devreye girer.
 
 ## Nasıl çalışır
 
@@ -61,6 +62,10 @@ sayfaya küçük bir CSS stili ekler (`assets/tools/inject.js`). Saydamlık değ
 
 Videolar Orca'nın sınırlarına göre dönüştürülür: H.264 MP4, sessiz, en fazla 58 saniye, yaklaşık 7 MB,
 30 fps. Video yalnızca Orca penceresi odaktayken oynar, diğer zamanlarda kapak resmi görünür.
+
+**Bulanıklık** videoya bir kez işlenir: kaydırıcı bırakılınca ffmpeg küçük, 20 fps'lik bulanık bir kopya
+üretir ve Orca onu oynatır. Canlı bir CSS filtresi her karede pencere çözünürlüğünde yeniden hesaplanır
+ve 4K bir pencerede tümleşik ekran kartını ciddi biçimde yorar. Asıl video kütüphanede net kalır.
 
 ## Güvenlik
 
